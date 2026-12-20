@@ -144,7 +144,7 @@ class PlaylistFetcher {
 
                 val total = connection.contentLengthLong
                 val stream: InputStream = connection.inputStream.use { raw ->
-                    val body = if (connection.contentEncoding.equals("gzip", true)) GZIPInputStream(raw) else raw
+                    val body = if (connection.contentEncoding?.equals("gzip", true) == true) GZIPInputStream(raw) else raw
                     body.readBytesCounting(total, onProgress)
                 }
                 if (stream.isEmpty()) throw FetchFailure.Empty
