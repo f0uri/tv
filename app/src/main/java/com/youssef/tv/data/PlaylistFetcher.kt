@@ -11,7 +11,7 @@ import java.util.zip.GZIPInputStream
 import javax.net.ssl.SSLException
 
 /** Why a playlist could not be read, in words the screen can show. */
-sealed class FetchFailure(key: String) : Exception(key) {
+sealed class FetchFailure(val key: String) : Exception(key) {
     class Http(val code: Int) : FetchFailure("HTTP_$code")
     data object Timeout : FetchFailure("TIMEOUT")
     data object Dns : FetchFailure("DNS")
