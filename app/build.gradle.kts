@@ -20,8 +20,8 @@ android {
         applicationId = "com.youssef.tv"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         // The update check talks to the GitHub release API. The property exists so a
         // test build can point at a local endpoint when the machine has no network.
         val updateUrl = (project.findProperty("updateUrl") as String?)

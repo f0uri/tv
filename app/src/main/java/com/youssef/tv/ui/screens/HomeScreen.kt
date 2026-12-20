@@ -46,6 +46,7 @@ import com.youssef.tv.R
 import com.youssef.tv.data.Channel
 import com.youssef.tv.data.M3uParser
 import com.youssef.tv.ui.LocalStrings
+import com.youssef.tv.ui.Strings
 import com.youssef.tv.ui.TvViewModel
 import com.youssef.tv.ui.components.CircleIconButton
 import com.youssef.tv.ui.components.EmptyState
@@ -150,18 +151,11 @@ fun HomeScreen(vm: TvViewModel, onImportFile: () -> Unit) {
         }
         when (val current = stage) {
             is TvViewModel.Stage.Idle -> Unit
-            // The import reports on the button itself; no card of its own.
-            is TvViewModel.Stage.Importing -> Unit
+            // The button carries the busy sweep; the card carries how far the download is.
+            is TvViewModel.Stage.Importing -> item { ImportingCard(current.percent) }
             is TvViewModel.Stage.Failed -> item {
                 FailedCard(
-                    message = when (current.key) {
-                        "EMPTY" -> s.errEmpty
-                        "INVALID" -> s.errInvalid
-                        "NETWORK" -> s.errNetwork
-                        "NO_CHANNELS" -> s.errNoChannels
-                        "FILE" -> s.errFile
-                        else -> s.errFailed
-                    },
+                    message = failureMessage(current.key, s),
                     onRetry = { if (current.key == "FILE") onImportFile() else vm.import() }
                 )
             }
@@ -288,6 +282,67 @@ private fun SearchField(
                     Icon(Icons.Rounded.Close, contentDescription = clearLabel, tint = p.label3, modifier = Modifier.size(20.dp))
                 }
             }
+        }
+    }
+}
+
+/** Why the import stopped, in the words that match what actually happened. */
+private fun failureMessage(key: String, s: Strings): String = when {
+    key.startsWith("HTTP_") -> s.errHttp.format(key.removePrefix("HTTP_").toIntOrNull() ?: 0)
+    key == "TIMEOUT" -> s.errTimeout
+    key == "DNS" -> s.errDns
+    key == "TLS" -> s.errTls
+    key == "EMPTY" -> s.errEmptyBody
+    key == "EMPTY_INPUT" -> s.errEmpty
+    key == "INVALID" -> s.errInvalid
+    key == "NO_CHANNELS" -> s.errNoChannels
+    key == "NOT_PLAYLIST" -> s.errNotPlaylist
+    key == "FILE" -> s.errFile
+    else -> s.errFailed
+}
+
+/** The download in progress: how far it got, and what is being done with it. */
+@Composable
+private fun ImportingCard(percent: Int) {
+    val s = LocalStrings.current
+    val p = LocalTv.current
+    GroupCard(modifier = Modifier.padding(top = 16.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = s.stateImporting,
+                    color = p.label,
+                    style = TvType.body,
+                    modifier = Modifier.weight(1f)
+                )
+                if (percent > 0) {
+                    Text(
+                        text = "$percent%",
+                        color = p.label2,
+                        style = TvType.body.copy(fontFeatureSettings = "tnum")
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(p.fill)
+            ) {
+                if (percent > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(percent / 100f)
+                            .height(3.dp)
+                            .clip(CircleShape)
+                            .background(p.accent)
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(text = s.stateImportingSub, color = p.label2, style = TvType.footnote)
         }
     }
 }

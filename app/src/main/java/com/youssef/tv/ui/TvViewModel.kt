@@ -11,7 +11,10 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.youssef.tv.BuildConfig
 import com.youssef.tv.data.Channel
+import com.youssef.tv.data.Addresses
+import com.youssef.tv.data.FetchFailure
 import com.youssef.tv.data.M3uParser
+import com.youssef.tv.data.PlaylistFetcher
 import com.youssef.tv.data.Playlist
 import com.youssef.tv.data.PlaylistStore
 import com.youssef.tv.data.Settings
@@ -26,8 +29,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 
 class TvViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -39,7 +40,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     /** Where the app is: idle, importing a playlist, or holding the reason it failed. */
     sealed class Stage {
         data object Idle : Stage()
-        data object Importing : Stage()
+        /** Percent of the playlist downloaded; 0 when the server does not say how big it is. */
+        data class Importing(val percent: Int = 0) : Stage()
         data class Failed(val key: String) : Stage()
     }
 
@@ -133,29 +135,40 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Import what is in the field. Also the refresh path when the field holds the saved address. */
     fun import() {
-        val address = _link.value.trim()
-        if (address.isEmpty()) {
-            _stage.value = Stage.Failed("EMPTY")
+        val typed = _link.value
+        if (typed.isBlank()) {
+            _stage.value = Stage.Failed("EMPTY_INPUT")
             return
         }
-        if (!address.startsWith("http://", true) && !address.startsWith("https://", true)) {
+        val address = Addresses.normalize(typed)
+        if (address == null) {
             _stage.value = Stage.Failed("INVALID")
             return
         }
-        _stage.value = Stage.Importing
+        // The field shows what will be fetched, so a cleaned address is visible before it is used.
+        _link.value = address
+        _stage.value = Stage.Importing(0)
         scope.launch {
-            val text = runCatching { fetch(address) }.getOrNull()
-            if (text == null) {
-                _stage.value = Stage.Failed("NETWORK")
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    PlaylistFetcher().fetch(address) { percent ->
+                        _stage.value = Stage.Importing(percent)
+                    }
+                }
+            }
+            val body = result.getOrNull()
+            if (body == null) {
+                val failure = result.exceptionOrNull() as? FetchFailure
+                _stage.value = Stage.Failed(failure?.key ?: "NETWORK")
                 return@launch
             }
-            finishImport(text, address)
+            finishImport(body, address)
         }
     }
 
     /** Import a playlist picked from the device. The file is read once and kept by the app. */
     fun importFile(uri: Uri) {
-        _stage.value = Stage.Importing
+        _stage.value = Stage.Importing(0)
         scope.launch {
             val text = runCatching {
                 withContext(Dispatchers.IO) {
@@ -184,7 +197,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun finishImport(text: String, source: String) {
         val channels = withContext(Dispatchers.Default) { M3uParser.parse(text) }
         if (channels.isEmpty()) {
-            _stage.value = Stage.Failed("NO_CHANNELS")
+            _stage.value = Stage.Failed(if (M3uParser.looksLikePlaylist(text)) "NO_CHANNELS" else "NOT_PLAYLIST")
             return
         }
         val playlist = Playlist(channels = channels, source = source, updatedAt = System.currentTimeMillis())
@@ -196,9 +209,9 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
-        val source = _playlist.value.source.ifEmpty { _link.value.trim() }
-        if (source.isEmpty()) {
-            _stage.value = Stage.Failed("EMPTY")
+        val source = _playlist.value.source.ifEmpty { _link.value }
+        if (source.isBlank()) {
+            _stage.value = Stage.Failed("EMPTY_INPUT")
             return
         }
         if (!source.startsWith("http", true)) {
@@ -208,20 +221,6 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         }
         _link.value = source
         import()
-    }
-
-    private fun fetch(address: String): String {
-        val connection = (URL(address).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15000
-            readTimeout = 20000
-            setRequestProperty("User-Agent", "tv-playlist")
-        }
-        return try {
-            if (connection.responseCode !in 200..299) error("HTTP ${connection.responseCode}")
-            connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-        } finally {
-            connection.disconnect()
-        }
     }
 
     fun openSheet(channel: Channel) {

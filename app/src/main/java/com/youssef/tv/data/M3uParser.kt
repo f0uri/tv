@@ -35,6 +35,15 @@ object M3uParser {
     private val ATTR_BARE = Regex("""([A-Za-z0-9_-]+)\s*=\s*([^\s,]+)""")
     private val ADDRESS = Regex("""^(https?|rtmp|rtmps|rtsp|udp|rtp|mms)://""", RegexOption.IGNORE_CASE)
 
+    /**
+     * True when the body carries the format's own markers. A web page, an error document or a
+     * redirect stub is not a playlist, and saying so is more useful than blaming the connection.
+     */
+    fun looksLikePlaylist(text: String): Boolean {
+        val head = text.removePrefix("\uFEFF").trimStart()
+        return head.contains("#EXTM3U", ignoreCase = true) || head.contains("#EXTINF", ignoreCase = true)
+    }
+
     fun parse(text: String): List<Channel> {
         // A byte-order mark at the head is part of the first line otherwise, and the playlist's
         // first entry silently loses its name.
