@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
      * imports it, which is the same path as picking it inside the app.
      */
     private fun handleOpen(intent: Intent?) {
-        val uri: android.net.Uri? = when (intent?.action) {
+        val uri: android.net.Uri = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             @Suppress("DEPRECATION")
             Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM)
