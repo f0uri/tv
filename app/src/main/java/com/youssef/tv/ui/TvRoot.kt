@@ -198,8 +198,6 @@ fun TvRoot(vm: TvViewModel, dark: Boolean, onRecreate: () -> Unit, initialTab: T
                     PlayerScreen(vm = vm)
                 }
             }
-        }
-
         // Channel actions: the same sheet the design already uses for a row.
         TvSheet(
             visible = sheetChannel != null,
@@ -278,6 +276,7 @@ fun TvRoot(vm: TvViewModel, dark: Boolean, onRecreate: () -> Unit, initialTab: T
                     vm.settings.setTextStep(index)
                     textSheet = false
                 }
+            }
             }
         }
     }

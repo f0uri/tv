@@ -37,7 +37,7 @@ import com.youssef.tv.ui.components.GroupCard
 import com.youssef.tv.ui.components.GroupLabel
 import com.youssef.tv.ui.components.PressableBox
 import com.youssef.tv.ui.components.RowDivider
-import com.youssef.tv.ui.components.Thumb
+import com.youssef.tv.ui.components.ChannelLogo
 import com.youssef.tv.ui.theme.LocalTv
 import com.youssef.tv.ui.theme.TvType
 
@@ -110,7 +110,7 @@ private fun FavoriteRow(channel: Channel, onClick: () -> Unit, onRemove: () -> U
                 )
             }
             Spacer(Modifier.width(10.dp))
-            Thumb(url = channel.logo, size = 44.dp, radius = 10.dp, title = channel.name)
+            ChannelLogo(url = channel.logo, name = channel.name)
             Spacer(Modifier.width(6.dp))
             PressableBox(
                 onClick = onRemove,

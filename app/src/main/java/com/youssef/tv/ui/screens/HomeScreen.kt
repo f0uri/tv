@@ -56,7 +56,7 @@ import com.youssef.tv.ui.components.PrimaryButton
 import com.youssef.tv.ui.components.RowDivider
 import com.youssef.tv.ui.components.ScreenTitle
 import com.youssef.tv.ui.components.SecondaryButton
-import com.youssef.tv.ui.components.Thumb
+import com.youssef.tv.ui.components.ChannelLogo
 import com.youssef.tv.ui.components.UrlField
 import com.youssef.tv.ui.formatUpdated
 import com.youssef.tv.ui.isStale
@@ -232,7 +232,7 @@ fun ChannelRow(
                 )
             }
             Spacer(Modifier.width(10.dp))
-            Thumb(url = channel.logo, size = 44.dp, radius = 10.dp, title = channel.name)
+            ChannelLogo(url = channel.logo, name = channel.name)
         }
     }
 }
