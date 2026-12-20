@@ -445,7 +445,9 @@ fun UrlField(
     clearLabel: String,
     pasteLabel: String,
     onPaste: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Clearing is its own action: it empties the field and touches nothing else on the screen. */
+    onClear: () -> Unit = { onValueChange("") }
 ) {
     val p = LocalTv.current
     Row(
@@ -480,7 +482,7 @@ fun UrlField(
         }
         if (value.isNotEmpty()) {
             PressableBox(
-                onClick = { onValueChange("") },
+                onClick = onClear,
                 scale = 0.9f,
                 modifier = Modifier
                     .size(34.dp)

@@ -118,6 +118,15 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         _link.value = value
     }
 
+    /**
+     * The X in the field empties the field. It does not touch the playlist, the stars, the
+     * search or the failure card: an import that failed stays on screen with its reason and its
+     * retry until an import succeeds.
+     */
+    fun clearLink() {
+        _link.value = ""
+    }
+
     fun setQuery(value: String) {
         _query.value = value
     }

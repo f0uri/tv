@@ -11,7 +11,7 @@ import java.util.zip.GZIPInputStream
 import javax.net.ssl.SSLException
 
 /** Why a playlist could not be read, in words the screen can show. */
-sealed class FetchFailure(val key: String) {
+sealed class FetchFailure(key: String) : Exception(key) {
     class Http(val code: Int) : FetchFailure("HTTP_$code")
     data object Timeout : FetchFailure("TIMEOUT")
     data object Dns : FetchFailure("DNS")
@@ -143,12 +143,12 @@ class PlaylistFetcher {
                 if (code !in 200..299) throw FetchFailure.Http(code)
 
                 val total = connection.contentLengthLong
-                val stream: InputStream = connection.inputStream.use { raw ->
+                val bytes: ByteArray = connection.inputStream.use { raw ->
                     val body = if (connection.contentEncoding?.equals("gzip", true) == true) GZIPInputStream(raw) else raw
                     body.readBytesCounting(total, onProgress)
                 }
-                if (stream.isEmpty()) throw FetchFailure.Empty
-                return stream.toString(Charsets.UTF_8)
+                if (bytes.isEmpty()) throw FetchFailure.Empty
+                return bytes.toString(Charsets.UTF_8)
             } catch (timeout: SocketTimeoutException) {
                 throw FetchFailure.Timeout
             } catch (dns: UnknownHostException) {

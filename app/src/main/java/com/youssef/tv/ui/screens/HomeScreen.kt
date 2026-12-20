@@ -125,7 +125,8 @@ fun HomeScreen(vm: TvViewModel, onImportFile: () -> Unit) {
                     placeholder = s.homePlaceholder,
                     clearLabel = s.homeClear,
                     pasteLabel = s.homePaste,
-                    onPaste = vm::pasteFromClipboard
+                    onPaste = vm::pasteFromClipboard,
+                    onClear = vm::clearLink
                 )
                 Spacer(Modifier.height(12.dp))
                 PrimaryButton(
