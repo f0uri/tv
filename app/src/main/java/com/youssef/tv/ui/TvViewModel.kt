@@ -1,0 +1,356 @@
+package com.youssef.tv.ui
+
+import android.app.Application
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import com.youssef.tv.BuildConfig
+import com.youssef.tv.data.Channel
+import com.youssef.tv.data.M3uParser
+import com.youssef.tv.data.Playlist
+import com.youssef.tv.data.PlaylistStore
+import com.youssef.tv.data.Settings
+import com.youssef.tv.update.UpdateChecker
+import com.youssef.tv.update.UpdateInfo
+import com.youssef.tv.update.UpdateState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+
+class TvViewModel(app: Application) : AndroidViewModel(app) {
+
+    val settings = Settings(app)
+    private val store = PlaylistStore(app)
+    private val updater = UpdateChecker(app)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** Where the app is: idle, importing a playlist, or holding the reason it failed. */
+    sealed class Stage {
+        data object Idle : Stage()
+        data object Importing : Stage()
+        data class Failed(val key: String) : Stage()
+    }
+
+    private val _link = MutableStateFlow("")
+    val link: StateFlow<String> = _link
+
+    private val _query = MutableStateFlow("")
+    val query: StateFlow<String> = _query
+
+    private val _searchOpen = MutableStateFlow(false)
+    val searchOpen: StateFlow<Boolean> = _searchOpen
+
+    private val _playlist = MutableStateFlow(store.load())
+    val playlist: StateFlow<Playlist> = _playlist
+
+    private val _favorites = MutableStateFlow(store.favorites())
+    val favorites: StateFlow<Set<String>> = _favorites
+
+    private val _stage = MutableStateFlow<Stage>(Stage.Idle)
+    val stage: StateFlow<Stage> = _stage
+
+    private val _sheet = MutableStateFlow<Channel?>(null)
+    val sheet: StateFlow<Channel?> = _sheet
+
+    private val _toast = MutableStateFlow<String?>(null)
+    val toast: StateFlow<String?> = _toast
+
+    private val _update = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    val update: StateFlow<UpdateState> = _update
+
+    private val _playing = MutableStateFlow<Channel?>(null)
+    val playing: StateFlow<Channel?> = _playing
+
+    private val _playerOpen = MutableStateFlow(false)
+    val playerOpen: StateFlow<Boolean> = _playerOpen
+
+    private val _playerError = MutableStateFlow<String?>(null)
+    val playerError: StateFlow<String?> = _playerError
+
+    private val _buffering = MutableStateFlow(false)
+    val buffering: StateFlow<Boolean> = _buffering
+
+    private val _muted = MutableStateFlow(false)
+    val muted: StateFlow<Boolean> = _muted
+
+    init {
+        // The field opens on the playlist the app already has, so a refresh is one tap.
+        // A default address only exists when the build was given one through a secret.
+        _link.value = _playlist.value.source.ifEmpty { BuildConfig.PLAYLIST_URL }
+        checkUpdate(silent = true)
+    }
+
+    val player: ExoPlayer by lazy {
+        ExoPlayer.Builder(getApplication()).build().apply {
+            playWhenReady = true
+            addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    _buffering.value = state == Player.STATE_BUFFERING
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    _buffering.value = false
+                    _playerError.value = error.errorCodeName
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (isPlaying) _playerError.value = null
+                }
+            })
+        }
+    }
+
+    fun setLink(value: String) {
+        _link.value = value
+    }
+
+    fun setQuery(value: String) {
+        _query.value = value
+    }
+
+    fun toggleSearch() {
+        _searchOpen.value = !_searchOpen.value
+        if (!_searchOpen.value) _query.value = ""
+    }
+
+    fun pasteFromClipboard() {
+        val manager = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = manager.primaryClip?.getItemAt(0)?.coerceToText(getApplication())?.toString()?.trim()
+        if (!text.isNullOrEmpty()) _link.value = text
+    }
+
+    /** Import what is in the field. Also the refresh path when the field holds the saved address. */
+    fun import() {
+        val address = _link.value.trim()
+        if (address.isEmpty()) {
+            _stage.value = Stage.Failed("EMPTY")
+            return
+        }
+        if (!address.startsWith("http://", true) && !address.startsWith("https://", true)) {
+            _stage.value = Stage.Failed("INVALID")
+            return
+        }
+        _stage.value = Stage.Importing
+        scope.launch {
+            val text = runCatching { fetch(address) }.getOrNull()
+            if (text == null) {
+                _stage.value = Stage.Failed("NETWORK")
+                return@launch
+            }
+            finishImport(text, address)
+        }
+    }
+
+    /** Import a playlist picked from the device. The file is read once and kept by the app. */
+    fun importFile(uri: Uri) {
+        _stage.value = Stage.Importing
+        scope.launch {
+            val text = runCatching {
+                withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                        input.readBytes().toString(Charsets.UTF_8)
+                    }
+                }
+            }.getOrNull()
+            if (text == null) {
+                _stage.value = Stage.Failed("FILE")
+                return@launch
+            }
+            val name = runCatching {
+                withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.query(uri, null, null, null, null)
+                        ?.use { cursor ->
+                            val i = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (i >= 0 && cursor.moveToFirst()) cursor.getString(i) else null
+                        }
+                }
+            }.getOrNull() ?: "playlist.m3u"
+            finishImport(text, name)
+        }
+    }
+
+    private suspend fun finishImport(text: String, source: String) {
+        val channels = withContext(Dispatchers.Default) { M3uParser.parse(text) }
+        if (channels.isEmpty()) {
+            _stage.value = Stage.Failed("NO_CHANNELS")
+            return
+        }
+        val playlist = Playlist(channels = channels, source = source, updatedAt = System.currentTimeMillis())
+        withContext(Dispatchers.IO) { store.save(playlist) }
+        _playlist.value = playlist
+        _link.value = source
+        _stage.value = Stage.Idle
+        toast(s().toastRefreshed)
+    }
+
+    fun refresh() {
+        val source = _playlist.value.source.ifEmpty { _link.value.trim() }
+        if (source.isEmpty()) {
+            _stage.value = Stage.Failed("EMPTY")
+            return
+        }
+        if (!source.startsWith("http", true)) {
+            // A playlist imported from a file is refreshed by importing the file again.
+            toast(s().toastRefreshed)
+            return
+        }
+        _link.value = source
+        import()
+    }
+
+    private fun fetch(address: String): String {
+        val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000
+            readTimeout = 20000
+            setRequestProperty("User-Agent", "tv-playlist")
+        }
+        return try {
+            if (connection.responseCode !in 200..299) error("HTTP ${connection.responseCode}")
+            connection.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun openSheet(channel: Channel) {
+        _sheet.value = channel
+    }
+
+    fun closeSheet() {
+        _sheet.value = null
+    }
+
+    fun toggleFavorite(channel: Channel) {
+        val next = _favorites.value.toMutableSet()
+        val added = if (next.contains(channel.key)) {
+            next.remove(channel.key)
+            false
+        } else {
+            next.add(channel.key)
+            true
+        }
+        _favorites.value = next
+        store.setFavorites(next)
+        toast(if (added) s().toastFavorite else s().toastUnfavorite)
+    }
+
+    fun removeFavorite(channel: Channel) {
+        val next = _favorites.value.toMutableSet()
+        next.remove(channel.key)
+        _favorites.value = next
+        store.setFavorites(next)
+        toast(s().toastRemoved)
+    }
+
+    fun copyLink(channel: Channel) {
+        val manager = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(android.content.ClipData.newPlainText("url", channel.url))
+        toast(s().toastCopied)
+    }
+
+    fun play(channel: Channel) {
+        _playing.value = channel
+        _playerError.value = null
+        _playerOpen.value = true
+        _buffering.value = true
+        player.setMediaItem(MediaItem.fromUri(channel.url))
+        player.prepare()
+    }
+
+    fun closePlayer() {
+        player.stop()
+        _playerOpen.value = false
+        _playing.value = null
+        _playerError.value = null
+        _buffering.value = false
+    }
+
+    fun retryPlayback() {
+        _playerError.value = null
+        _buffering.value = true
+        player.prepare()
+        player.play()
+    }
+
+    fun toggleMute() {
+        val next = !_muted.value
+        _muted.value = next
+        player.volume = if (next) 0f else 1f
+    }
+
+    fun checkUpdate(silent: Boolean = false) {
+        if (_update.value is UpdateState.Checking || _update.value is UpdateState.Downloading) return
+        _update.value = UpdateState.Checking
+        scope.launch {
+            val info = runCatching { updater.check() }.getOrNull()
+            _update.value = when {
+                info == null -> if (silent) UpdateState.Idle else UpdateState.Failed("network")
+                info.versionCode <= currentVersionCode() -> UpdateState.UpToDate
+                else -> {
+                    runCatching { updater.notifyOnce(info) }
+                    UpdateState.Available(info)
+                }
+            }
+        }
+    }
+
+    fun downloadUpdate(info: UpdateInfo) {
+        _update.value = UpdateState.Downloading(0)
+        scope.launch {
+            val file = runCatching {
+                updater.download(info) { percent -> _update.value = UpdateState.Downloading(percent) }
+            }.getOrNull()
+            _update.value = if (file != null) {
+                UpdateState.Ready(file, info)
+            } else {
+                UpdateState.Failed("download")
+            }
+        }
+    }
+
+    fun installUpdate(file: File) {
+        if (!updater.canInstall()) {
+            updater.openInstallPermission()
+            return
+        }
+        updater.install(file)
+    }
+
+    private fun currentVersionCode(): Long = runCatching {
+        val info = getApplication<Application>().packageManager
+            .getPackageInfo(getApplication<Application>().packageName, 0)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+    }.getOrDefault(0L)
+
+    private fun s(): Strings = stringsFor(settings.english.value)
+
+    fun toast(text: String) {
+        _toast.value = text
+    }
+
+    fun clearToast() {
+        _toast.value = null
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        player.release()
+    }
+}

@@ -1,0 +1,155 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+# Nothing here needs more than reading the repository, except the one job that publishes a
+# release: that job asks for contents: write itself, so the token cannot write anywhere else.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Release APK
+    if: ${{ !contains(github.event.head_commit.message, '[no-release]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      GRADLE_OPTS: "-Xmx4096m"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+
+      - name: Set up Gradle 8.11.1
+        env:
+          # services.gradle.org/distributions/gradle-8.11.1-bin.zip.sha256, checked against the
+          # downloaded file here, so a tampered or truncated archive never reaches the build.
+          GRADLE_SHA256: f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
+        run: |
+          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+          echo "$GRADLE_SHA256  /tmp/gradle.zip" | sha256sum -c -
+          unzip -q /tmp/gradle.zip -d /tmp/gradle
+          echo "/tmp/gradle/gradle-8.11.1/bin" >> "$GITHUB_PATH"
+          gradle --version
+
+      - name: Read versionCode
+        id: ver
+        run: |
+          CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts | head -1)
+          NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)
+          test -n "$CODE" || { echo "::error::versionCode not found"; exit 1; }
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "versionCode $CODE / versionName $NAME"
+
+      - name: Decode release keystore
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.TV_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.TV_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.TV_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::TV_KEYSTORE_BASE64 secret is not set"
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/tv-release.jks"
+          keytool -list -keystore "$RUNNER_TEMP/tv-release.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
+          echo "TV_KEYSTORE_PATH=$RUNNER_TEMP/tv-release.jks" >> "$GITHUB_ENV"
+          echo "keystore ok"
+
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches
+          key: gradle-build-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'app/build.gradle.kts') }}
+          restore-keys: gradle-build-${{ runner.os }}-
+
+      - name: Lint
+        run: gradle :app:lintDebug --no-daemon --stacktrace
+
+      - name: Unit tests
+        run: gradle :app:testReleaseUnitTest --no-daemon --stacktrace
+
+      - name: Assemble release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee /tmp/build.log
+          exit ${PIPESTATUS[0]}
+        env:
+          TV_STORE_PASSWORD: ${{ secrets.TV_STORE_PASSWORD }}
+          TV_KEY_ALIAS: ${{ secrets.TV_KEY_ALIAS }}
+          TV_KEY_PASSWORD: ${{ secrets.TV_KEY_PASSWORD }}
+
+      - name: Assemble debug for branches and pull requests
+        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        run: |
+          gradle :app:assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/build.log
+          exit ${PIPESTATUS[0]}
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          awk '/What went wrong/,/^\* Try:/' /tmp/build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+          grep -n -i -E "error:|exception|FAILED|Caused by|duplicate|missing_rules" /tmp/build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+
+      - name: Verify the release APK is signed and targets SDK 36
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          test -f "$APK" || { echo "::error::app-release.apk missing (unsigned?)"; exit 1; }
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | head -1)
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | head -1)
+          "$APKSIGNER" verify --verbose "$APK"
+          "$AAPT" dump badging "$APK" | grep -E "package:|targetSdkVersion|uses-permission" || true
+          "$AAPT" dump badging "$APK" | grep -q "targetSdkVersion:'36'" || { echo "::error::targetSdk is not 36"; exit 1; }
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tv-apk
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: warn
+
+      - name: Publish release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        # Pinned: this step receives the APK and the token on every publish, so it must not
+        # move under us.
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65
+        with:
+          tag_name: apk-v${{ steps.ver.outputs.code }}
+          name: TV ${{ steps.ver.outputs.name }}
+          files: app/build/outputs/apk/release/app-release.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Confirm APK link
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          URL="https://github.com/f0uri/tv/releases/download/apk-v${{ steps.ver.outputs.code }}/app-release.apk"
+          CODE=$(curl -sSL -o /dev/null -w '%{http_code}' "$URL")
+          echo "APK link $URL -> $CODE"
+          test "$CODE" = "200" || { echo "::error::APK link did not return 200"; exit 1; }
