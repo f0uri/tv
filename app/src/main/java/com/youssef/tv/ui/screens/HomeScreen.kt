@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
@@ -57,6 +58,7 @@ import com.youssef.tv.ui.components.PrimaryButton
 import com.youssef.tv.ui.components.RowDivider
 import com.youssef.tv.ui.components.ScreenTitle
 import com.youssef.tv.ui.components.SecondaryButton
+import com.youssef.tv.ui.components.Badge
 import com.youssef.tv.ui.components.ChannelLogo
 import com.youssef.tv.ui.components.UrlField
 import com.youssef.tv.ui.formatUpdated
@@ -75,16 +77,21 @@ fun HomeScreen(vm: TvViewModel, onImportFile: () -> Unit) {
     val playlist by vm.playlist.collectAsState()
     val query by vm.query.collectAsState()
     val searchOpen by vm.searchOpen.collectAsState()
+    val health by vm.health.collectAsState()
+    val hideDead by vm.settings.hideDead.collectAsState()
 
     // The bar floats over the list, so the list ends above it.
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val barHeight = 56.dp * TypeSteps.ratio(LocalTextStep.current).coerceIn(1f, 1.7f)
 
-    val channels = remember(playlist.channels, query) {
-        if (query.isBlank()) playlist.channels
-        else playlist.channels.filter {
-            it.name.contains(query, ignoreCase = true) || it.group.contains(query, ignoreCase = true)
-        }
+    val channels = remember(playlist.channels, query, health, hideDead) {
+        playlist.channels
+            .filter { !hideDead || !health.isDead(it.key) }
+            .filter {
+                query.isBlank() ||
+                    it.name.contains(query, ignoreCase = true) ||
+                    it.group.contains(query, ignoreCase = true)
+            }
     }
     val groups = remember(channels) { M3uParser.group(channels) }
 
@@ -177,6 +184,7 @@ fun HomeScreen(vm: TvViewModel, onImportFile: () -> Unit) {
                         if (index > 0) RowDivider(startIndent = 16.dp)
                         ChannelRow(
                             channel = channel,
+                            dead = health.isDead(channel.key),
                             onClick = { vm.play(channel) },
                             onLongClick = { vm.openSheet(channel) }
                         )
@@ -191,6 +199,7 @@ fun HomeScreen(vm: TvViewModel, onImportFile: () -> Unit) {
 @Composable
 fun ChannelRow(
     channel: Channel,
+    dead: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -210,7 +219,13 @@ fun ChannelRow(
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    // A channel the check found down is dimmed, not hidden: it still opens, and it
+                    // still shows the player's own failure state if it fails again.
+                    .alpha(if (dead) 0.45f else 1f)
+            ) {
                 Text(
                     text = channel.name,
                     color = p.label,
@@ -226,8 +241,16 @@ fun ChannelRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (dead) {
+                Spacer(Modifier.width(8.dp))
+                Badge(text = s.deadLabel, live = true)
+            }
             Spacer(Modifier.width(10.dp))
-            ChannelLogo(url = channel.logo, name = channel.name)
+            ChannelLogo(
+                url = channel.logo,
+                name = channel.name,
+                modifier = Modifier.alpha(if (dead) 0.45f else 1f)
+            )
         }
     }
 }

@@ -40,6 +40,9 @@ fun SettingsScreen(
     val textStep by vm.settings.textStep.collectAsState()
     val playlist by vm.playlist.collectAsState()
     val update by vm.update.collectAsState()
+    val probe by vm.probe.collectAsState()
+    val health by vm.health.collectAsState()
+    val hideDead by vm.settings.hideDead.collectAsState()
 
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val barHeight = 56.dp * TypeSteps.ratio(LocalTextStep.current).coerceIn(1f, 1.7f)
@@ -66,6 +69,42 @@ fun SettingsScreen(
                     title = s.settingsImportFile,
                     chevron = true,
                     onClick = onImportFile
+                )
+                RowDivider(startIndent = 14.dp)
+                InfoRow(
+                    title = if (probe is TvViewModel.ProbeState.Running) s.settingsProbeCancel else s.settingsProbe,
+                    sub = when (val current = probe) {
+                        is TvViewModel.ProbeState.Running ->
+                            s.settingsProbeRunning.format(current.done, current.total)
+                        is TvViewModel.ProbeState.Done ->
+                            s.settingsProbeDone.format(
+                                formatUpdated(current.checkedAt, s.english),
+                                current.dead
+                            )
+                        is TvViewModel.ProbeState.Idle -> if (health.checkedAt > 0L) {
+                            s.settingsProbeDone.format(
+                                formatUpdated(health.checkedAt, s.english),
+                                health.dead.size
+                            )
+                        } else {
+                            s.settingsProbeIdle
+                        }
+                    },
+                    chevron = probe !is TvViewModel.ProbeState.Running,
+                    onClick = {
+                        if (probe is TvViewModel.ProbeState.Running) vm.cancelProbe() else vm.startProbe()
+                    }
+                )
+                RowDivider(startIndent = 14.dp)
+                InfoRow(
+                    title = s.settingsHideDead,
+                    trailing = {
+                        TvSwitch(
+                            label = s.settingsHideDead,
+                            checked = hideDead,
+                            onChange = vm.settings::setHideDead
+                        )
+                    }
                 )
             }
         }

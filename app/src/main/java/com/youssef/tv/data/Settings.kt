@@ -26,6 +26,14 @@ class Settings(context: Context) {
     private val _textStep = shared.textStep
     val textStep: StateFlow<Int> = _textStep
 
+    private val _hideDead = shared.hideDead
+    val hideDead: StateFlow<Boolean> = _hideDead
+
+    fun setHideDead(value: Boolean) {
+        prefs.edit().putBoolean(KEY_HIDE_DEAD, value).apply()
+        _hideDead.value = value
+    }
+
     init {
         shared.load(prefs)
     }
@@ -69,6 +77,7 @@ class Settings(context: Context) {
         val sound = MutableStateFlow(true)
         val haptics = MutableStateFlow(true)
         val textStep = MutableStateFlow(DEFAULT_TEXT_STEP)
+        val hideDead = MutableStateFlow(false)
         var loaded = false
 
         fun load(prefs: android.content.SharedPreferences) {
@@ -78,6 +87,7 @@ class Settings(context: Context) {
             sound.value = prefs.getBoolean(KEY_SOUND, true)
             haptics.value = prefs.getBoolean(KEY_HAPTICS, true)
             textStep.value = prefs.getInt(KEY_TEXT_STEP, DEFAULT_TEXT_STEP)
+            hideDead.value = prefs.getBoolean(KEY_HIDE_DEAD, false)
             loaded = true
         }
     }
@@ -92,6 +102,7 @@ class Settings(context: Context) {
         private const val KEY_SOUND = "sound"
         private const val KEY_HAPTICS = "haptics"
         private const val KEY_TEXT_STEP = "text_step_v2"
+        private const val KEY_HIDE_DEAD = "hide_dead"
         const val DEFAULT_TEXT_STEP = 0
     }
 }

@@ -12,6 +12,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.youssef.tv.BuildConfig
 import com.youssef.tv.data.Channel
 import com.youssef.tv.data.Addresses
+import com.youssef.tv.data.ChannelProbe
+import com.youssef.tv.data.Health
+import com.youssef.tv.data.HealthStore
 import com.youssef.tv.data.FetchFailure
 import com.youssef.tv.data.M3uParser
 import com.youssef.tv.data.PlaylistFetcher
@@ -22,18 +25,29 @@ import com.youssef.tv.update.UpdateChecker
 import com.youssef.tv.update.UpdateInfo
 import com.youssef.tv.update.UpdateState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.sync.Semaphore
 
 class TvViewModel(app: Application) : AndroidViewModel(app) {
 
+    private companion object {
+        /** Four probes at a time: quick enough to be useful, polite enough not to hammer anyone. */
+        const val PROBE_PARALLELISM = 4
+    }
+
     val settings = Settings(app)
     private val store = PlaylistStore(app)
+    private val healthStore = HealthStore(app)
     private val updater = UpdateChecker(app)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -87,6 +101,23 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private val _muted = MutableStateFlow(false)
     val muted: StateFlow<Boolean> = _muted
 
+    /** Which channels answered the last health check, and when it ran. */
+    private val _health = MutableStateFlow(healthStore.load())
+    val health: StateFlow<Health> = _health
+
+    private val _probe = MutableStateFlow<ProbeState>(ProbeState.Idle)
+    val probe: StateFlow<ProbeState> = _probe
+
+    /** Failed plays in this session, per channel: the second failure marks it dead by itself. */
+    private val playFailures = HashMap<String, Int>()
+    private var probeJob: Job? = null
+
+    sealed class ProbeState {
+        data object Idle : ProbeState()
+        data class Running(val done: Int, val total: Int) : ProbeState()
+        data class Done(val dead: Int, val total: Int, val checkedAt: Long) : ProbeState()
+    }
+
     init {
         // The field opens on the playlist the app already has, so a refresh is one tap.
         // A default address only exists when the build was given one through a secret.
@@ -105,10 +136,19 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 override fun onPlayerError(error: PlaybackException) {
                     _buffering.value = false
                     _playerError.value = error.errorCodeName
+                    // Two failures on the same channel is the app's own evidence that it is down,
+                    // and it costs nothing to record it: the list dims it from then on.
+                    val channel = _playing.value ?: return
+                    val failures = (playFailures[channel.key] ?: 0) + 1
+                    playFailures[channel.key] = failures
+                    if (failures >= 2) markDead(channel.key)
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    if (isPlaying) _playerError.value = null
+                    if (isPlaying) {
+                        _playerError.value = null
+                        _playing.value?.let { playFailures.remove(it.key) }
+                    }
                 }
             })
         }
@@ -290,6 +330,63 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         _buffering.value = true
         player.prepare()
         player.play()
+    }
+
+    /**
+     * Probes every channel once, four at a time: enough to finish an 11,000-entry playlist in a
+     * reasonable time without turning the app into a load test for the providers.
+     */
+    fun startProbe() {
+        if (probeJob?.isActive == true) return
+        val channels = _playlist.value.channels
+        if (channels.isEmpty()) {
+            toast(s().toastNoPlaylist)
+            return
+        }
+        val total = channels.size
+        val done = AtomicInteger(0)
+        val dead = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        _probe.value = ProbeState.Running(0, total)
+        probeJob = scope.launch {
+            try {
+                val probe = ChannelProbe()
+                val gate = Semaphore(PROBE_PARALLELISM)
+                coroutineScope {
+                    channels.forEach { channel ->
+                        launch(Dispatchers.IO) {
+                            gate.acquire()
+                            try {
+                                if (!probe.isAlive(channel.url)) dead.add(channel.key)
+                            } finally {
+                                gate.release()
+                                _probe.value = ProbeState.Running(done.incrementAndGet(), total)
+                            }
+                        }
+                    }
+                }
+                val at = System.currentTimeMillis()
+                val health = Health(dead = dead, checkedAt = at, checkedCount = total)
+                withContext(Dispatchers.IO) { healthStore.save(health) }
+                _health.value = health
+                _probe.value = ProbeState.Done(dead.size, total, at)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                _probe.value = ProbeState.Idle
+            }
+        }
+    }
+
+    fun cancelProbe() {
+        probeJob?.cancel()
+        probeJob = null
+        _probe.value = ProbeState.Idle
+    }
+
+    fun markDead(url: String) {
+        val current = _health.value
+        if (current.dead.contains(url)) return
+        val next = current.copy(dead = current.dead + url)
+        _health.value = next
+        scope.launch(Dispatchers.IO) { healthStore.save(next) }
     }
 
     fun toggleMute() {
