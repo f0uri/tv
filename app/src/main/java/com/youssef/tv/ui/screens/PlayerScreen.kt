@@ -191,7 +191,8 @@ fun PlayerScreen(vm: TvViewModel) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 30.dp),
+                        .navigationBarsPadding()
+                        .padding(horizontal = 30.dp, vertical = 72.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(

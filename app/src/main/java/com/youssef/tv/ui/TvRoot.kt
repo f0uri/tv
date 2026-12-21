@@ -130,8 +130,7 @@ fun TvRoot(vm: TvViewModel, dark: Boolean, onRecreate: () -> Unit, initialTab: T
                             onRecreate = onRecreate,
                             onPickLanguage = { languageSheet = true },
                             onPickTextSize = { textSheet = true },
-                            onImportFile = importFile,
-                            onOpenChannels = { tab = TvTab.CHANNELS }
+                            onImportFile = importFile
                         )
                     }
                 }

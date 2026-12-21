@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -195,55 +196,55 @@ fun InfoRow(
     trailing: (@Composable RowScope.() -> Unit)? = null
 ) {
     val p = LocalTv.current
-    val stacked = TypeSteps.ratio(LocalTextStep.current) >= 1.6f
+    // A value that cannot fit on the title's line — an address, a date with its time, a file
+    // name — gets a line of its own. On one line it either wraps a character at a time or
+    // squeezes the label out of the row, and both of those are worse than a second line.
+    val longValue = value != null && value.length > 16
+    val stacked = longValue || TypeSteps.ratio(LocalTextStep.current) >= 1.6f
     val body: @Composable BoxScope.() -> Unit = {
         if (stacked) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 54.dp)
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (chevron) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                            contentDescription = null,
-                            tint = p.label3,
-                            modifier = Modifier.size(20.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = title, color = p.label, style = TvType.headline)
+                    if (sub != null) {
+                        Text(
+                            text = sub,
+                            color = p.label2,
+                            style = TvType.rowSub,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp)
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = title, color = p.label, style = TvType.headline)
-                        if (sub != null) {
-                            Text(
-                                text = sub,
-                                color = p.label2,
-                                style = TvType.rowSub,
-                                modifier = Modifier.padding(top = 2.dp)
-                            )
-                        }
+                    if (value != null) {
+                        Text(
+                            text = value,
+                            color = p.label2,
+                            style = TvType.body.copy(fontFeatureSettings = "tnum"),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp)
+                        )
                     }
                 }
-                if (value != null) {
-                    Text(
-                        text = value,
-                        color = p.label2,
-                        style = TvType.body.copy(fontFeatureSettings = "tnum"),
-                        modifier = Modifier.padding(top = 2.dp)
+                if (trailing != null) trailing()
+                if (chevron) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = null,
+                        tint = p.label3,
+                        modifier = Modifier.size(20.dp)
                     )
-                }
-                if (trailing != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp),
-                        horizontalArrangement = Arrangement.End
-                    ) { trailing() }
                 }
             }
         } else {
@@ -255,14 +256,6 @@ fun InfoRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (chevron) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = null,
-                        tint = p.label3,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = title, color = p.label, style = TvType.headline)
                     if (sub != null) {
@@ -270,6 +263,8 @@ fun InfoRow(
                             text = sub,
                             color = p.label2,
                             style = TvType.rowSub,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 2.dp)
                         )
                     }
@@ -279,9 +274,21 @@ fun InfoRow(
                         text = value,
                         color = p.label2,
                         style = TvType.body.copy(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 150.dp)
                     )
                 }
                 if (trailing != null) trailing()
+                if (chevron) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = null,
+                        tint = p.label3,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }

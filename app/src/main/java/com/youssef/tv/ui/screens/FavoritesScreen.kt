@@ -4,6 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,8 +41,10 @@ import com.youssef.tv.ui.components.GroupLabel
 import com.youssef.tv.ui.components.PressableBox
 import com.youssef.tv.ui.components.RowDivider
 import com.youssef.tv.ui.components.ChannelLogo
+import com.youssef.tv.ui.theme.LocalTextStep
 import com.youssef.tv.ui.theme.LocalTv
 import com.youssef.tv.ui.theme.TvType
+import com.youssef.tv.ui.theme.TypeSteps
 
 @Composable
 fun FavoritesScreen(vm: TvViewModel) {
@@ -49,9 +54,12 @@ fun FavoritesScreen(vm: TvViewModel) {
 
     val channels = playlist.channels.filter { favorites.contains(it.key) }
 
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val barHeight = 56.dp * TypeSteps.ratio(LocalTextStep.current).coerceIn(1f, 1.7f)
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 120.dp)
+        contentPadding = PaddingValues(bottom = navBottom + barHeight + 14.dp + 16.dp)
     ) {
         if (channels.isEmpty()) {
             item {

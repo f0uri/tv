@@ -1,6 +1,9 @@
 package com.youssef.tv.ui.screens
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
@@ -29,8 +32,7 @@ fun SettingsScreen(
     onRecreate: () -> Unit,
     onPickLanguage: () -> Unit,
     onPickTextSize: () -> Unit,
-    onImportFile: () -> Unit,
-    onOpenChannels: () -> Unit
+    onImportFile: () -> Unit
 ) {
     val s = LocalStrings.current
     val english by vm.settings.english.collectAsState()
@@ -39,20 +41,16 @@ fun SettingsScreen(
     val playlist by vm.playlist.collectAsState()
     val update by vm.update.collectAsState()
 
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val barHeight = 56.dp * TypeSteps.ratio(LocalTextStep.current).coerceIn(1f, 1.7f)
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 120.dp)
+        contentPadding = PaddingValues(bottom = navBottom + barHeight + 14.dp + 16.dp)
     ) {
         item {
             GroupLabel(text = s.settingsGroupPlaylist)
             GroupCard {
-                InfoRow(
-                    title = s.settingsSource,
-                    value = playlist.source.ifEmpty { s.neverUpdated },
-                    chevron = true,
-                    onClick = onOpenChannels
-                )
-                RowDivider(startIndent = 14.dp)
                 InfoRow(
                     title = s.settingsRefreshNow,
                     sub = if (playlist.updatedAt > 0L) {
